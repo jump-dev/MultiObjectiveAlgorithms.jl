@@ -235,6 +235,46 @@ function test_noisy_solutions()
     return
 end
 
+# A small example with three objectives and four nondominated points. The
+# algorithm visits two empty search zones, for which the second-stage problem
+# Π²(k, u) must be skipped.
+function _empty_zones_model(optimizer_factory)
+    model = MOA.Optimizer(optimizer_factory)
+    MOI.set(model, MOA.Algorithm(), MOA.TambyVanderpooten())
+    MOI.set(model, MOI.Silent(), true)
+    x = MOI.add_variables(model, 5)
+    MOI.add_constraint.(model, x, MOI.ZeroOne())
+    MOI.add_constraint(model, sum(1.0 .* x), MOI.GreaterThan(2.0))
+    C = [6.0 6 3 9 1; 8 9 7 7 7; 7 2 8 7 1]
+    f = MOI.Utilities.operate(
+        vcat,
+        Float64,
+        [sum(C[i, :] .* x) for i in 1:3]...,
+    )
+    MOI.set(model, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+    MOI.set(model, MOI.ObjectiveFunction{typeof(f)}(), f)
+    return model
+end
+
+function _sorted_objective_values(model)
+    N = MOI.get(model, MOI.ResultCount())
+    return sort([
+        round.(Int, MOI.get(model, MOI.ObjectiveValue(i))) for i in 1:N
+    ])
+end
+
+function test_skip_second_stage_in_empty_zones()
+    model = _empty_zones_model(HiGHS.Optimizer)
+    MOI.optimize!(model)
+    @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
+    @test _sorted_objective_values(model) ==
+          [[4, 14, 9], [7, 15, 8], [7, 16, 3], [10, 14, 8]]
+    # 6 solves for the ideal and nadir points, then 6 iterations: 4 that find a
+    # new point (Π¹ and Π²) and 2 empty zones (Π¹ only).
+    @test MOI.get(model, MOA.SubproblemCount()) == 6 + 4 * 2 + 2
+    return
+end
+
 end  # module TestTambyVanderpooten
 
 TestTambyVanderpooten.run_tests()

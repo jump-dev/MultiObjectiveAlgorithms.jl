@@ -256,9 +256,25 @@ function _minimize_multiobjective!(
         if !_is_scalar_status_optimal(status)
             break
         end
-        # Now solve problem Π²(k, u)
         obj = MOI.get(inner, MOI.ObjectiveValue())::Float64
         y_k = _round_objective(obj, obj_constants[k])
+        if y_k >= u[k]
+            # The optimal value of Π¹(k, u) is not strictly less than u[k], so
+            # the search zone may be empty. If y¹ is dominated by one of the
+            # defining points of U_N[u][k], then it is, and we can skip Π²(k, u)
+            # because it would return a point that we already know. Otherwise,
+            # y¹ is a new "lucky" point outside of the zone, and we continue.
+            _, Y1_float = _compute_point(model, variables, f)
+            Y1 = _round_objective.(Y1_float, obj_constants)
+            Y1[k] = y_k
+            if any(z -> all(z .<= Y1), U_N[u][k])
+                push!(V[k], (u, Y1))
+                delete!(U_N, u)
+                _clean_search_region(U_N, yI, V, k)
+                continue
+            end
+        end
+        # Now solve problem Π²(k, u)
         set = MOI.LessThan(Float64(y_k))
         MOI.set(inner, MOI.ConstraintSet(), ε_constraints[k], set)
         MOI.set(inner, MOI.ObjectiveFunction{typeof(sum_f)}(), sum_f)
@@ -271,7 +287,7 @@ function _minimize_multiobjective!(
         _log_subproblem_solve(model, Y_float)
         Y = _round_objective.(Y_float, obj_constants)
         push!(V[k], (u, Y))
-        if !(Y in U_N[u][k])
+        if !haskey(solutions, Y)
             _update_search_region(U_N, Y, yN)
             solutions[Y] = SolutionPoint(X, Y_float)
         end
